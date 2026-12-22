@@ -768,10 +768,13 @@
     }
 
     btnSimpanSesi.addEventListener('click', async () => {
-        const avgScore = scoreSamples.length > 0
-            ? Math.round(scoreSamples.reduce((a, b) => a + b, 0) / scoreSamples.length)
-            : 85;
-        const durasi = sessionStartTime ? Math.round((Date.now() - sessionStartTime) / 1000) : 15;
+        if (scoreSamples.length === 0) {
+            alert('Belum ada sampel postur yang terdeteksi kamera. Pastikan tubuh terlihat di kamera sebelum menyimpan.');
+            return;
+        }
+        const recentSamples = scoreSamples.slice(-120).map((n) => Math.max(0, Math.min(100, Math.round(n))));
+        const avgScore = Math.round(recentSamples.reduce((a, b) => a + b, 0) / recentSamples.length);
+        const durasi = sessionStartTime ? Math.round((Date.now() - sessionStartTime) / 1000) : 0;
         const currentMeta = gerakanMeta.find((g) => g.kode === activeKode) || gerakanMeta[0];
         const judul = completedSet.size >= 4
             ? `Latihan Rakaat Sholat (${completedSet.size} Rukun)`
@@ -796,6 +799,7 @@
                     ringkasan: `Menyelesaikan ${Math.max(1, completedSet.size)} rukun gerakan dengan rata-rata ketepatan postur ${avgScore}%.`,
                     detail: {
                         gerakan_selesai: Array.from(completedSet),
+                        sampel_skor: recentSamples,
                     },
                 }),
             });

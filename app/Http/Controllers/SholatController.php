@@ -5,10 +5,14 @@ namespace App\Http\Controllers;
 use App\Models\PracticeSession;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class SholatController extends Controller
 {
+    public const GERAKAN_VALID = ['qiyam', 'ruku', 'itidal', 'sujud', 'duduk', 'rakaat'];
+
     public function index(): View
     {
         $gerakanList = [
@@ -70,29 +74,57 @@ class SholatController extends Controller
     public function simpanSesi(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'gerakan' => ['required', 'string', 'max:40'],
+            'gerakan' => ['required', 'string', Rule::in(self::GERAKAN_VALID)],
             'judul' => ['required', 'string', 'max:120'],
             'skor' => ['required', 'integer', 'min:0', 'max:100'],
             'durasi_detik' => ['nullable', 'integer', 'min:0', 'max:3600'],
             'ringkasan' => ['nullable', 'string', 'max:1000'],
             'detail' => ['nullable', 'array'],
+            'detail.gerakan_selesai' => ['nullable', 'array', 'max:10'],
+            'detail.gerakan_selesai.*' => ['string', Rule::in(self::GERAKAN_VALID)],
+            'detail.sampel_skor' => ['nullable', 'array', 'max:240'],
+            'detail.sampel_skor.*' => ['integer', 'min:0', 'max:100'],
         ]);
 
+        $skor = (int) $validated['skor'];
+        if (array_key_exists('sampel_skor', $validated['detail'] ?? [])) {
+            $samples = $validated['detail']['sampel_skor'] ?? [];
+            $skor = count($samples) > 0
+                ? max(0, min(100, (int) round(array_sum($samples) / count($samples))))
+                : 0;
+        }
+
+        $user = $request->user();
+        $guestToken = null;
+        if ($user === null) {
+            $guestToken = (string) $request->session()->get('tashih_guest_token', '');
+            if ($guestToken === '') {
+                $guestToken = Str::random(40);
+                $request->session()->put('tashih_guest_token', $guestToken);
+            }
+        }
+
         $sesi = PracticeSession::create([
-            'user_id' => $request->user()?->id,
+            'user_id' => $user?->id,
+            'guest_token' => $guestToken,
             'tipe' => 'sholat',
             'judul' => $validated['judul'],
             'gerakan' => $validated['gerakan'],
-            'skor' => (int) $validated['skor'],
+            'skor' => $skor,
             'durasi_detik' => (int) ($validated['durasi_detik'] ?? 0),
             'mode_analisis' => 'mediapipe_pose',
+            'status_review' => 'menunggu',
             'ringkasan' => $validated['ringkasan'] ?? 'Sesi latihan gerakan sholat selesai dengan thuma\'ninah.',
-            'detail' => $validated['detail'] ?? [],
+            'detail' => [
+                'gerakan_selesai' => $validated['detail']['gerakan_selesai'] ?? [],
+                'jumlah_sampel' => isset($validated['detail']['sampel_skor']) ? count($validated['detail']['sampel_skor']) : null,
+            ],
         ]);
 
         return response()->json([
             'ok' => true,
             'sesi_id' => $sesi->id,
+            'skor' => $sesi->skor,
         ]);
     }
 }

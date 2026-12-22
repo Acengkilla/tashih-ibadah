@@ -12,16 +12,23 @@ use Illuminate\View\View;
 
 class BantuanController extends Controller
 {
-    public function index(Request $request): View
+    public function index(Request $request): View|RedirectResponse
     {
         if ($request->filled('kode')) {
             $kode = strtoupper(trim((string) $request->query('kode')));
+            $token = trim((string) $request->query('token', ''));
             $found = SupportTicket::where('kode_tiket', $kode)->first();
-            if ($found) {
-                return view('bantuan.show', [
-                    'tiket' => $found->load(['messages.user', 'handler']),
-                ]);
+            $sessionCodes = (array) $request->session()->get('tiket_akses', []);
+
+            if ($found && $found->canBeAccessedBy($request->user(), $token, $sessionCodes)) {
+                return redirect()->route(
+                    'bantuan.tiket',
+                    $token !== '' ? ['kode' => $found->kode_tiket, 'token' => $token] : ['kode' => $found->kode_tiket]
+                );
             }
+
+            return redirect()->route('bantuan.index')
+                ->withErrors(['kode' => 'Tiket tidak ditemukan atau memerlukan akun pemilik / token akses yang valid.']);
         }
 
         $faqs = Faq::where('aktif', true)->orderBy('urutan')->orderBy('id')->get();
@@ -48,17 +55,22 @@ class BantuanController extends Controller
         ]);
 
         do {
-            $kode = 'CS-'.now()->format('ym').'-'.strtoupper(Str::random(4));
+            $kode = 'CS-'.now()->format('ym').'-'.strtoupper(Str::random(8));
         } while (SupportTicket::where('kode_tiket', $kode)->exists());
+
+        $accessToken = Str::random(40);
+        // Hanya pengguna terautentikasi yang dapat mengajukan prioritas tinggi; tamu default ke normal
+        $prioritas = $user !== null ? ($validated['prioritas'] ?? 'normal') : 'normal';
 
         $tiket = SupportTicket::create([
             'kode_tiket' => $kode,
+            'access_token' => $accessToken,
             'user_id' => $user?->id,
             'nama_pengirim' => $user?->name ?? (string) $validated['nama_pengirim'],
             'email_pengirim' => $user?->email ?? strtolower((string) $validated['email_pengirim']),
             'kategori' => $validated['kategori'],
             'subjek' => $validated['subjek'],
-            'prioritas' => $validated['prioritas'] ?? 'normal',
+            'prioritas' => $prioritas,
             'status' => 'terbuka',
         ]);
 
@@ -69,22 +81,44 @@ class BantuanController extends Controller
             'pesan' => $validated['pesan'],
         ]);
 
-        return redirect()->route('bantuan.tiket', $tiket->kode_tiket)
+        $request->session()->push('tiket_akses', $tiket->kode_tiket);
+
+        $routeParams = $user !== null
+            ? ['kode' => $tiket->kode_tiket]
+            : ['kode' => $tiket->kode_tiket, 'token' => $accessToken];
+
+        return redirect()->route('bantuan.tiket', $routeParams)
             ->with('sukses', 'Tiket bantuan '.$tiket->kode_tiket.' berhasil dikirim! Tim Customer Service kami akan segera merespons.');
     }
 
-    public function lihatTiket(string $kode): View
+    public function lihatTiket(Request $request, string $kode): View
     {
         $tiket = SupportTicket::where('kode_tiket', strtoupper($kode))
             ->with(['messages.user', 'handler'])
             ->firstOrFail();
 
-        return view('bantuan.show', compact('tiket'));
+        $token = (string) $request->query('token', '');
+        $sessionCodes = (array) $request->session()->get('tiket_akses', []);
+
+        if (! $tiket->canBeAccessedBy($request->user(), $token, $sessionCodes)) {
+            abort(403, 'Anda tidak memiliki akses untuk membuka tiket bantuan ini.');
+        }
+
+        $aksesTokenTamu = ($tiket->user_id === null) ? $tiket->access_token : null;
+
+        return view('bantuan.show', compact('tiket', 'aksesTokenTamu'));
     }
 
     public function balasTiket(Request $request, string $kode): RedirectResponse
     {
         $tiket = SupportTicket::where('kode_tiket', strtoupper($kode))->firstOrFail();
+
+        $token = (string) ($request->input('token') ?: $request->query('token', ''));
+        $sessionCodes = (array) $request->session()->get('tiket_akses', []);
+
+        if (! $tiket->canBeAccessedBy($request->user(), $token, $sessionCodes)) {
+            abort(403, 'Anda tidak memiliki akses untuk membalas tiket bantuan ini.');
+        }
 
         $validated = $request->validate([
             'pesan' => ['required', 'string', 'max:3000'],

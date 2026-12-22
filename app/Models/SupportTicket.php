@@ -5,11 +5,13 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
 class SupportTicket extends Model
 {
     protected $fillable = [
         'kode_tiket',
+        'access_token',
         'user_id',
         'nama_pengirim',
         'email_pengirim',
@@ -21,6 +23,10 @@ class SupportTicket extends Model
         'closed_at',
     ];
 
+    protected $hidden = [
+        'access_token',
+    ];
+
     protected function casts(): array
     {
         return [
@@ -28,6 +34,36 @@ class SupportTicket extends Model
             'handled_by' => 'integer',
             'closed_at' => 'datetime',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $ticket) {
+            if (empty($ticket->access_token)) {
+                $ticket->access_token = Str::random(40);
+            }
+        });
+    }
+
+    public function canBeAccessedBy(?User $user, ?string $providedToken = null, array $sessionTicketCodes = []): bool
+    {
+        if ($user?->isAdmin()) {
+            return true;
+        }
+
+        if ($this->user_id !== null) {
+            return $user !== null && $user->id === $this->user_id;
+        }
+
+        if (in_array($this->kode_tiket, $sessionTicketCodes, true)) {
+            return true;
+        }
+
+        return is_string($this->access_token)
+            && $this->access_token !== ''
+            && is_string($providedToken)
+            && $providedToken !== ''
+            && hash_equals($this->access_token, $providedToken);
     }
 
     public static function kategoriList(): array

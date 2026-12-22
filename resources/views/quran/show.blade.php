@@ -194,7 +194,7 @@
     @endif
 
     <div id="wadahAyat">
-        @foreach($surah['ayat'] as $ayat)
+        @forelse($surah['ayat'] as $ayat)
             <article class="ayah-card" id="ayat-{{ $ayat['nomorAyat'] }}" data-audio="{{ $ayat['audio'] ?? '' }}">
                 <div class="ayah-top">
                     <span class="ayah-badge">{{ $surah['nomor'] }} : {{ $ayat['nomorAyat'] }}</span>
@@ -215,7 +215,15 @@
                 <div class="ayah-latin">{{ $ayat['teksLatin'] }}</div>
                 <div class="ayah-indo">{{ $ayat['teksIndonesia'] }}</div>
             </article>
-        @endforeach
+        @empty
+            <div class="card" style="text-align:center; padding:36px 24px;">
+                <h3 style="color:var(--emerald-900); margin-bottom:8px;">Surat Belum Tersimpan di Cache Offline</h3>
+                <p style="color:var(--ink-500); font-size:0.92rem; margin-bottom:16px;">
+                    Koneksi ke server mushaf sedang tidak tersedia dan surat ke-{{ $surah['nomor'] }} belum diunduh ke penyimpanan lokal. Silakan periksa sambungan internet lalu muat ulang halaman ini, atau pilih surat latihan Juz 30 &amp; Al-Fatihah yang tersedia offline.
+                </p>
+                <a href="{{ route('quran.index') }}" class="btn btn-primary btn-sm">Lihat Daftar Surat Tersedia</a>
+            </div>
+        @endforelse
     </div>
 
     <audio id="audioPlayer" preload="none"></audio>

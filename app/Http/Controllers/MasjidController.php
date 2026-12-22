@@ -22,7 +22,7 @@ class MasjidController extends Controller
             $kotaDefault = 'Bogor';
         }
 
-        $googleMapsKey = trim((string) env('GOOGLE_MAPS_API_KEY', ''));
+        $googleMapsKey = trim((string) config('services.google_maps.key', ''));
 
         return view('masjid.index', [
             'daftarKota' => array_keys($cities),
@@ -58,13 +58,23 @@ class MasjidController extends Controller
         $lat = max(-90, min(90, (float) $request->query('lat', -6.5971)));
         $lng = max(-180, min(180, (float) $request->query('lng', 106.8060)));
         $radiusMeter = max(1000, min(10000, (int) $request->query('radius', 3500)));
+        $searchRadiusKm = ($radiusMeter / 1000) * 3.5;
+
+        // Filter bounding-box di SQL agar tidak memuat seluruh tabel mosques ke memori PHP
+        $latDelta = $searchRadiusKm / 111.0;
+        $cosLat = max(0.01, abs(cos(deg2rad($lat))));
+        $lngDelta = $searchRadiusKm / (111.0 * $cosLat);
 
         $results = [];
 
-        // 1. Ambil Masjid Terverifikasi dari Database Backend
-        foreach (Mosque::where('terverifikasi', true)->get() as $m) {
+        $nearbyCandidates = Mosque::where('terverifikasi', true)
+            ->whereBetween('latitude', [$lat - $latDelta, $lat + $latDelta])
+            ->whereBetween('longitude', [$lng - $lngDelta, $lng + $lngDelta])
+            ->get();
+
+        foreach ($nearbyCandidates as $m) {
             $distKm = $this->haversineKm($lat, $lng, (float) $m->latitude, (float) $m->longitude);
-            if ($distKm <= ($radiusMeter / 1000) * 3.5) {
+            if ($distKm <= $searchRadiusKm) {
                 $results[] = [
                     'nama' => $m->nama,
                     'alamat' => $m->alamat.' ('.$m->kota.')',
@@ -78,9 +88,11 @@ class MasjidController extends Controller
             }
         }
 
-        // 2. Cari masjid nyata di sekitar koordinat GPS (gratis via Overpass OSM, dicache 6 jam)
+        // 2. Cari masjid nyata di sekitar koordinat GPS (gratis via Overpass OSM, dicache hanya jika berhasil)
         $cacheKey = sprintf('tashih_nearby_mosques_%.3f_%.3f_%d', $lat, $lng, $radiusMeter);
-        $osmMosques = Cache::remember($cacheKey, now()->addHours(6), function () use ($lat, $lng, $radiusMeter) {
+        $osmMosques = Cache::get($cacheKey);
+        if (! is_array($osmMosques)) {
+            $osmMosques = [];
             try {
                 $overpassQuery = sprintf(
                     '[out:json][timeout:8];(node["amenity"="place_of_worship"]["religion"="muslim"](around:%d,%.5f,%.5f);way["amenity"="place_of_worship"]["religion"="muslim"](around:%d,%.5f,%.5f););out center 25;',
@@ -92,52 +104,52 @@ class MasjidController extends Controller
                     $lng
                 );
 
-                $resp = Http::timeout(8)
+                $resp = Http::connectTimeout(4)
+                    ->timeout(8)
                     ->asForm()
                     ->post('https://overpass-api.de/api/interpreter', [
                         'data' => $overpassQuery,
                     ]);
 
-                if (! $resp->successful()) {
-                    return [];
-                }
+                if ($resp->successful()) {
+                    $items = [];
+                    foreach ((array) $resp->json('elements', []) as $el) {
+                        $mLat = $el['lat'] ?? ($el['center']['lat'] ?? null);
+                        $mLng = $el['lon'] ?? ($el['center']['lon'] ?? null);
+                        $tags = (array) ($el['tags'] ?? []);
+                        $name = trim((string) ($tags['name'] ?? ($tags['name:id'] ?? '')));
 
-                $items = [];
-                foreach ((array) $resp->json('elements', []) as $el) {
-                    $mLat = $el['lat'] ?? ($el['center']['lat'] ?? null);
-                    $mLng = $el['lon'] ?? ($el['center']['lon'] ?? null);
-                    $tags = (array) ($el['tags'] ?? []);
-                    $name = trim((string) ($tags['name'] ?? ($tags['name:id'] ?? '')));
+                        if ($mLat === null || $mLng === null || $name === '') {
+                            continue;
+                        }
 
-                    if ($mLat === null || $mLng === null || $name === '') {
-                        continue;
+                        $addrParts = array_filter([
+                            $tags['addr:street'] ?? null,
+                            $tags['addr:housenumber'] ?? null,
+                            $tags['addr:suburb'] ?? ($tags['addr:village'] ?? null),
+                            $tags['addr:city'] ?? null,
+                        ]);
+
+                        $items[] = [
+                            'nama' => str_starts_with(strtolower($name), 'masjid') || str_starts_with(strtolower($name), 'mush')
+                                ? $name
+                                : 'Masjid '.$name,
+                            'alamat' => $addrParts !== [] ? implode(', ', $addrParts) : 'Sekitar titik lokasi Anda',
+                            'latitude' => (float) $mLat,
+                            'longitude' => (float) $mLng,
+                            'fasilitas' => null,
+                            'keterangan' => null,
+                            'terverifikasi' => false,
+                        ];
                     }
 
-                    $addrParts = array_filter([
-                        $tags['addr:street'] ?? null,
-                        $tags['addr:housenumber'] ?? null,
-                        $tags['addr:suburb'] ?? ($tags['addr:village'] ?? null),
-                        $tags['addr:city'] ?? null,
-                    ]);
-
-                    $items[] = [
-                        'nama' => str_starts_with(strtolower($name), 'masjid') || str_starts_with(strtolower($name), 'mush')
-                            ? $name
-                            : 'Masjid '.$name,
-                        'alamat' => $addrParts !== [] ? implode(', ', $addrParts) : 'Sekitar titik lokasi Anda',
-                        'latitude' => (float) $mLat,
-                        'longitude' => (float) $mLng,
-                        'fasilitas' => null,
-                        'keterangan' => null,
-                        'terverifikasi' => false,
-                    ];
+                    $osmMosques = $items;
+                    Cache::put($cacheKey, $osmMosques, now()->addHours(6));
                 }
-
-                return $items;
             } catch (\Throwable) {
-                return [];
+                $osmMosques = [];
             }
-        });
+        }
 
         foreach ($osmMosques as $om) {
             // Hindari duplikasi dengan masjid database yang sangat berdekatan (< 60 meter)
@@ -156,9 +168,14 @@ class MasjidController extends Controller
             $results[] = $om;
         }
 
-        // Jika di luar area & sedang offline, tampilkan seluruh masjid terverifikasi dari database terurut jarak
+        // Jika di luar area & sedang offline, tampilkan masjid terverifikasi terdekat (dibatasi 30 baris)
         if ($results === []) {
-            foreach (Mosque::where('terverifikasi', true)->get() as $m) {
+            $fallbackMosques = Mosque::where('terverifikasi', true)
+                ->orderByRaw('ABS(latitude - ?) + ABS(longitude - ?) ASC', [$lat, $lng])
+                ->limit(30)
+                ->get();
+
+            foreach ($fallbackMosques as $m) {
                 $distKm = $this->haversineKm($lat, $lng, (float) $m->latitude, (float) $m->longitude);
                 $results[] = [
                     'nama' => $m->nama,

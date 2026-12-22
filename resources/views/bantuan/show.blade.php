@@ -15,6 +15,18 @@
             </div>
         @endif
 
+        @if(!empty($aksesTokenTamu))
+            <div class="card" style="padding:12px 16px; margin-bottom:16px; background:var(--bg-ivory); border:1px dashed var(--border-strong); font-size:0.83rem; color:var(--ink-700);">
+                <strong>Simpan Tautan Rahasia Tiket Tamu Anda:</strong>
+                <div style="margin-top:4px; word-break:break-all;">
+                    <a href="{{ route('bantuan.tiket', ['kode' => $tiket->kode_tiket, 'token' => $aksesTokenTamu]) }}" style="color:var(--emerald-800); font-weight:600;">
+                        {{ route('bantuan.tiket', ['kode' => $tiket->kode_tiket, 'token' => $aksesTokenTamu]) }}
+                    </a>
+                </div>
+                <div style="margin-top:4px; font-size:0.78rem; color:var(--ink-500);">Token akses: <code>{{ $aksesTokenTamu }}</code> (diperlukan bila membuka tiket dari perangkat lain tanpa login).</div>
+            </div>
+        @endif
+
         <div class="card card-arch" style="margin-bottom:18px;">
             <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:14px; flex-wrap:wrap;">
                 <div>
@@ -61,6 +73,11 @@
             <h3 style="font-size:1rem; color:var(--emerald-900); margin-bottom:10px;">Kirim Pesan Tambahan</h3>
             <form action="{{ route('bantuan.balas', $tiket->kode_tiket) }}" method="POST" style="display:flex; flex-direction:column; gap:10px;">
                 @csrf
+                @if(!empty($aksesTokenTamu))
+                    <input type="hidden" name="token" value="{{ $aksesTokenTamu }}">
+                @elseif(request()->filled('token'))
+                    <input type="hidden" name="token" value="{{ request('token') }}">
+                @endif
                 <textarea name="pesan" rows="3" class="input" placeholder="Tulis balasan atau informasi tambahan untuk Customer Service..." required></textarea>
                 <div>
                     <button type="submit" class="btn btn-primary btn-sm">Kirim Balasan</button>

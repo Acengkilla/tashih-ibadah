@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\PracticeSession;
+use App\Policies\PracticeSessionPolicy;
 use App\Services\PrayerTimeService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -15,14 +16,16 @@ class HomeController extends Controller
     public function index(Request $request): View
     {
         $user = $request->user();
-        $baseQuery = PracticeSession::query();
-        if ($user && ! $user->isAdmin()) {
-            $baseQuery->where('user_id', $user->id);
-        }
+        $guestToken = (string) $request->session()->get('tashih_guest_token', '');
+        $baseQuery = PracticeSession::query()->visibleTo($user, $guestToken);
 
-        $totalSesi = (clone $baseQuery)->count();
-        $rataSholat = (int) round((float) (clone $baseQuery)->where('tipe', 'sholat')->avg('skor'));
-        $rataTajwid = (int) round((float) (clone $baseQuery)->where('tipe', 'tajwid')->avg('skor'));
+        $stats = (clone $baseQuery)
+            ->selectRaw("COUNT(*) as total, AVG(CASE WHEN tipe = 'sholat' THEN skor END) as rata_sholat, AVG(CASE WHEN tipe = 'tajwid' THEN skor END) as rata_tajwid")
+            ->first();
+
+        $totalSesi = (int) ($stats->total ?? 0);
+        $rataSholat = (int) round((float) ($stats->rata_sholat ?? 0));
+        $rataTajwid = (int) round((float) ($stats->rata_tajwid ?? 0));
         $riwayatTerbaru = (clone $baseQuery)->with('user')->latest()->take(5)->get();
 
         $kotaJadwal = $user?->kota_default ?: 'Bogor';
@@ -54,11 +57,9 @@ class HomeController extends Controller
     {
         $tipe = $request->query('tipe');
         $user = $request->user();
+        $guestToken = (string) $request->session()->get('tashih_guest_token', '');
 
-        $baseQuery = PracticeSession::query();
-        if ($user && ! $user->isAdmin()) {
-            $baseQuery->where('user_id', $user->id);
-        }
+        $baseQuery = PracticeSession::query()->visibleTo($user, $guestToken);
 
         $query = (clone $baseQuery)->latest();
         if (in_array($tipe, ['sholat', 'tajwid'], true)) {
@@ -67,12 +68,22 @@ class HomeController extends Controller
 
         $sesiList = $query->paginate(15)->withQueryString();
 
+        $stats = (clone $baseQuery)
+            ->selectRaw("
+                COUNT(*) as total,
+                SUM(CASE WHEN tipe = 'sholat' THEN 1 ELSE 0 END) as sholat_count,
+                SUM(CASE WHEN tipe = 'tajwid' THEN 1 ELSE 0 END) as tajwid_count,
+                AVG(CASE WHEN tipe = 'sholat' THEN skor END) as rata_sholat,
+                AVG(CASE WHEN tipe = 'tajwid' THEN skor END) as rata_tajwid
+            ")
+            ->first();
+
         $ringkasan = [
-            'total' => (clone $baseQuery)->count(),
-            'sholat_count' => (clone $baseQuery)->where('tipe', 'sholat')->count(),
-            'tajwid_count' => (clone $baseQuery)->where('tipe', 'tajwid')->count(),
-            'rata_sholat' => (int) round((float) (clone $baseQuery)->where('tipe', 'sholat')->avg('skor')),
-            'rata_tajwid' => (int) round((float) (clone $baseQuery)->where('tipe', 'tajwid')->avg('skor')),
+            'total' => (int) ($stats->total ?? 0),
+            'sholat_count' => (int) ($stats->sholat_count ?? 0),
+            'tajwid_count' => (int) ($stats->tajwid_count ?? 0),
+            'rata_sholat' => (int) round((float) ($stats->rata_sholat ?? 0)),
+            'rata_tajwid' => (int) round((float) ($stats->rata_tajwid ?? 0)),
         ];
 
         return view('riwayat', compact('sesiList', 'ringkasan', 'tipe'));
@@ -81,8 +92,11 @@ class HomeController extends Controller
     public function hapusRiwayat(Request $request, PracticeSession $session): RedirectResponse
     {
         $user = $request->user();
-        if ($session->user_id !== null && (! $user || ($user->id !== $session->user_id && ! $user->isAdmin()))) {
-            abort(403);
+        $guestToken = (string) $request->session()->get('tashih_guest_token', '');
+        $policy = new PracticeSessionPolicy;
+
+        if (! $policy->delete($user, $session, $guestToken)) {
+            abort(403, 'Anda tidak memiliki izin untuk menghapus catatan latihan ini.');
         }
 
         $session->delete();

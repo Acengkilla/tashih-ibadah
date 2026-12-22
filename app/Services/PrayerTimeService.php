@@ -78,14 +78,15 @@ class PrayerTimeService
             }
         }
 
-        $now = Carbon::now($tz);
+        $now = Carbon::now($tz)->locale('id');
         $dateKey = $now->format('d-m-Y');
         $cacheKey = sprintf('tashih_prayertimes_%s_%.2f_%.2f', $now->format('Ymd'), $lat, $lng);
 
-        $data = Cache::remember($cacheKey, now()->addHours(12), function () use ($lat, $lng, $dateKey, $now, $offset) {
+        $data = Cache::get($cacheKey);
+        if (! is_array($data)) {
             try {
                 // Method 20 = Kementerian Agama Republik Indonesia (Subuh 20°, Isya 18°)
-                $resp = Http::timeout(6)->acceptJson()->get("https://api.aladhan.com/v1/timings/{$dateKey}", [
+                $resp = Http::connectTimeout(4)->timeout(6)->acceptJson()->get("https://api.aladhan.com/v1/timings/{$dateKey}", [
                     'latitude' => $lat,
                     'longitude' => $lng,
                     'method' => 20,
@@ -98,8 +99,10 @@ class PrayerTimeService
                     $clean = fn (string $v) => substr(trim(explode(' ', $v)[0]), 0, 5);
                     $sunrise = $clean((string) ($t['Sunrise'] ?? '05:52'));
                     $dhuha = Carbon::createFromFormat('H:i', $sunrise)->addMinutes(20)->format('H:i');
+                    $monthNum = (int) ($hijri['month']['number'] ?? 0);
+                    $monthLabel = $this->hijriMonthName($monthNum, (string) ($hijri['month']['en'] ?? ''));
 
-                    return [
+                    $data = [
                         'jadwal' => [
                             'Imsak' => $clean((string) ($t['Imsak'] ?? '04:22')),
                             'Subuh' => $clean((string) ($t['Fajr'] ?? '04:32')),
@@ -113,22 +116,26 @@ class PrayerTimeService
                         'hijriah' => trim(sprintf(
                             '%s %s %s H',
                             $hijri['day'] ?? '',
-                            $hijri['month']['en'] ?? '',
+                            $monthLabel,
                             $hijri['year'] ?? ''
                         )),
                         'sumber' => 'Aladhan Kemenag RI Live',
                     ];
+
+                    Cache::put($cacheKey, $data, now()->addHours(12));
                 }
             } catch (\Throwable) {
-                // Gunakan kalkulasi astronomis lokal di bawah
+                // Gunakan kalkulasi astronomis lokal di bawah tanpa mengunci cache 12 jam
             }
 
-            return [
-                'jadwal' => $this->calculateAstronomicalTimes($lat, $lng, $now, $offset),
-                'hijriah' => $this->approximateHijriDate($now),
-                'sumber' => 'Hisab Astronomis Kemenag RI (Lokal)',
-            ];
-        });
+            if (! is_array($data)) {
+                $data = [
+                    'jadwal' => $this->calculateAstronomicalTimes($lat, $lng, $now, $offset),
+                    'hijriah' => $this->approximateHijriDate($now),
+                    'sumber' => 'Hisab Astronomis Kemenag RI (Lokal)',
+                ];
+            }
+        }
 
         // Hitung arah kiblat dari koordinat pengguna ke Ka'bah (21.4225° N, 39.8262° E)
         $qiblaDeg = $this->calculateQiblaBearing($lat, $lng);
@@ -239,12 +246,17 @@ class PrayerTimeService
         $day = $l - intdiv(709 * $month, 24);
         $year = 30 * $n + $j - 30;
 
+        return sprintf('%d %s %d H', $day, $this->hijriMonthName($month, 'Hijriah'), $year);
+    }
+
+    private function hijriMonthName(int $month, string $fallback = 'Hijriah'): string
+    {
         $bulan = [
             1 => 'Muharram', 2 => 'Safar', 3 => 'Rabiul Awal', 4 => 'Rabiul Akhir',
             5 => 'Jumadil Awal', 6 => 'Jumadil Akhir', 7 => 'Rajab', 8 => 'Sya\'ban',
             9 => 'Ramadhan', 10 => 'Syawal', 11 => 'Dzulqa\'dah', 12 => 'Dzulhijjah',
         ];
 
-        return sprintf('%d %s %d H', $day, $bulan[$month] ?? 'Hijriah', $year);
+        return $bulan[$month] ?? ($fallback !== '' ? $fallback : 'Hijriah');
     }
 }

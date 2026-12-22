@@ -10,8 +10,13 @@ use App\Models\SupportMessage;
 use App\Models\SupportTicket;
 use App\Models\TajwidMaterial;
 use App\Models\User;
+use App\Services\PrayerTimeService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
 
 class AdminController extends Controller
@@ -222,21 +227,29 @@ class AdminController extends Controller
 
     public function simpanPengguna(Request $request): RedirectResponse
     {
+        $daftarKota = array_keys(PrayerTimeService::cities());
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'email', 'max:150', 'unique:users,email'],
             'role' => ['required', 'in:admin,pengguna'],
-            'kota_default' => ['required', 'string', 'max:80'],
-            'password' => ['required', 'string', 'min:6'],
+            'kota_default' => ['required', 'string', Rule::in($daftarKota)],
+            'password' => ['required', 'string', Password::min(8)->letters()->numbers()],
         ]);
 
-        User::create([
+        $newUser = User::create([
             'name' => $validated['name'],
             'email' => strtolower($validated['email']),
             'role' => $validated['role'],
             'kota_default' => $validated['kota_default'],
             'target_harian' => 5,
             'password' => $validated['password'],
+        ]);
+
+        Log::info('Admin membuat akun pengguna baru', [
+            'actor_id' => $request->user()?->id,
+            'target_user_id' => $newUser->id,
+            'role' => $newUser->role,
         ]);
 
         return back()->with('sukses', 'Akun baru berhasil dibuat.');
@@ -252,7 +265,15 @@ class AdminController extends Controller
             return back()->with('galat', 'Anda tidak dapat menurunkan akses CS akun Anda sendiri.');
         }
 
+        $oldRole = $user->role;
         $user->update(['role' => $validated['role']]);
+
+        Log::info('Admin mengubah role pengguna', [
+            'actor_id' => $request->user()?->id,
+            'target_user_id' => $user->id,
+            'old_role' => $oldRole,
+            'new_role' => $validated['role'],
+        ]);
 
         return back()->with('sukses', 'Peran akun '.$user->name.' diperbarui.');
     }
@@ -260,10 +281,15 @@ class AdminController extends Controller
     public function resetPasswordPengguna(Request $request, User $user): RedirectResponse
     {
         $validated = $request->validate([
-            'password_baru' => ['required', 'string', 'min:6'],
+            'password_baru' => ['required', 'string', Password::min(8)->letters()->numbers()],
         ]);
 
         $user->update(['password' => $validated['password_baru']]);
+
+        Log::info('Admin mereset kata sandi pengguna', [
+            'actor_id' => $request->user()?->id,
+            'target_user_id' => $user->id,
+        ]);
 
         return back()->with('sukses', 'Kata sandi akun '.$user->email.' berhasil direset oleh Customer Service.');
     }
@@ -274,7 +300,19 @@ class AdminController extends Controller
             return back()->with('galat', 'Tidak dapat menghapus akun yang sedang aktif login.');
         }
 
-        $user->delete();
+        $deletedId = $user->id;
+        $deletedEmail = $user->email;
+
+        DB::transaction(function () use ($user) {
+            $user->practiceSessions()->delete();
+            $user->delete();
+        });
+
+        Log::info('Admin menghapus akun pengguna beserta riwayat latihannya', [
+            'actor_id' => $request->user()?->id,
+            'deleted_user_id' => $deletedId,
+            'deleted_email' => $deletedEmail,
+        ]);
 
         return back()->with('sukses', 'Akun pengguna berhasil dihapus.');
     }

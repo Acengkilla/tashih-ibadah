@@ -53,8 +53,11 @@
             <p style="color:var(--ink-500); font-size:0.92rem;">Mengalami kendala izin kamera, mikrofon, lokasi masjid, atau akun? Temukan panduan cepat atau hubungi tim Customer Service kami.</p>
         </div>
 
-        <form action="{{ route('bantuan.index') }}" method="GET" style="display:flex; gap:8px;">
-            <input type="text" name="kode" class="input" placeholder="Lacak Kode Tiket (mis. CS-2612-XXXX)" style="min-width:240px;">
+        <form action="{{ route('bantuan.index') }}" method="GET" style="display:flex; gap:8px; flex-wrap:wrap;">
+            <input type="text" name="kode" class="input" placeholder="Kode Tiket (mis. CS-2612-XXXXXXXX)" style="min-width:210px;" required>
+            @guest
+                <input type="text" name="token" class="input" placeholder="Token Akses Tamu" style="min-width:170px;">
+            @endguest
             <button type="submit" class="btn btn-outline btn-sm">Cek Tiket</button>
         </form>
     </div>

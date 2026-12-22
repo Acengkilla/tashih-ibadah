@@ -4,38 +4,47 @@ namespace App\Services;
 
 use App\Models\CachedSurah;
 use Illuminate\Http\Client\Pool;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
 class QuranService
 {
     /**
-     * Mengambil daftar 114 surat dari eQuran.id API (dicache 30 hari) dengan fallback offline.
+     * Mengambil daftar 114 surat dari eQuran.id API (dicache 30 hari hanya jika API sukses) dengan fallback offline.
      */
     public function listSurahs(): array
     {
-        return Cache::remember('tashih_quran_surah_list_v1', now()->addDays(30), function () {
-            try {
-                $base = rtrim((string) config('tashih.quran_api.equran_base', 'https://equran.id/api/v2'), '/');
-                $response = Http::timeout(8)->acceptJson()->get($base.'/surat');
+        $cacheKey = 'tashih_quran_surah_list_v1';
+        $cached = Cache::get($cacheKey);
+        if (is_array($cached) && count($cached) >= 114) {
+            return $cached;
+        }
 
-                if ($response->successful() && is_array($response->json('data')) && count($response->json('data')) > 0) {
-                    return array_map(fn (array $s) => [
-                        'nomor' => (int) ($s['nomor'] ?? 1),
-                        'nama' => (string) ($s['nama'] ?? ''),
-                        'namaLatin' => (string) ($s['namaLatin'] ?? ''),
-                        'jumlahAyat' => (int) ($s['jumlahAyat'] ?? 0),
-                        'tempatTurun' => (string) ($s['tempatTurun'] ?? 'Mekah'),
-                        'arti' => (string) ($s['arti'] ?? ''),
-                        'audioFull' => $s['audioFull']['05'] ?? ($s['audioFull']['01'] ?? null),
-                    ], $response->json('data'));
-                }
-            } catch (\Throwable) {
-                // Gunakan fallback lokal di bawah
+        try {
+            $base = rtrim((string) config('tashih.quran_api.equran_base', 'https://equran.id/api/v2'), '/');
+            $response = Http::connectTimeout(4)->timeout(8)->acceptJson()->get($base.'/surat');
+
+            if ($response->successful() && is_array($response->json('data')) && count($response->json('data')) > 0) {
+                $mapped = array_map(fn (array $s) => [
+                    'nomor' => (int) ($s['nomor'] ?? 1),
+                    'nama' => (string) ($s['nama'] ?? ''),
+                    'namaLatin' => (string) ($s['namaLatin'] ?? ''),
+                    'jumlahAyat' => (int) ($s['jumlahAyat'] ?? 0),
+                    'tempatTurun' => (string) ($s['tempatTurun'] ?? 'Mekah'),
+                    'arti' => (string) ($s['arti'] ?? ''),
+                    'audioFull' => $s['audioFull']['05'] ?? ($s['audioFull']['01'] ?? null),
+                ], $response->json('data'));
+
+                Cache::put($cacheKey, $mapped, now()->addDays(30));
+
+                return $mapped;
             }
+        } catch (\Throwable) {
+            // Jangan cache daftar fallback 7 surat selama 30 hari agar otomatis pulih saat online kembali
+        }
 
-            return $this->fallbackSurahList();
-        });
+        return $this->fallbackSurahList();
     }
 
     /**
@@ -55,18 +64,18 @@ class QuranService
             $cloudBase = rtrim((string) config('tashih.quran_api.alquran_cloud_base', 'https://api.alquran.cloud/v1'), '/');
 
             $responses = Http::pool(fn (Pool $pool) => [
-                $pool->as('equran')->timeout(10)->acceptJson()->get("{$equranBase}/surat/{$nomor}"),
-                $pool->as('tajweed')->timeout(10)->acceptJson()->get("{$cloudBase}/surah/{$nomor}/quran-tajweed"),
+                $pool->as('equran')->connectTimeout(4)->timeout(10)->acceptJson()->get("{$equranBase}/surat/{$nomor}"),
+                $pool->as('tajweed')->connectTimeout(4)->timeout(10)->acceptJson()->get("{$cloudBase}/surah/{$nomor}/quran-tajweed"),
             ]);
 
             $eqResp = $responses['equran'] ?? null;
             $tjResp = $responses['tajweed'] ?? null;
 
-            if ($eqResp instanceof \Illuminate\Http\Client\Response && $eqResp->successful() && is_array($eqResp->json('data'))) {
+            if ($eqResp instanceof Response && $eqResp->successful() && is_array($eqResp->json('data'))) {
                 $data = $eqResp->json('data');
                 $tajweedAyahs = [];
 
-                if ($tjResp instanceof \Illuminate\Http\Client\Response && $tjResp->successful()) {
+                if ($tjResp instanceof Response && $tjResp->successful()) {
                     foreach ((array) $tjResp->json('data.ayahs', []) as $tjAyah) {
                         $numInSurah = (int) ($tjAyah['numberInSurah'] ?? 0);
                         $text = (string) ($tjAyah['text'] ?? '');
@@ -139,10 +148,10 @@ class QuranService
             'surah' => $surah,
             'ayat' => $ayahs[0] ?? [
                 'nomorAyat' => 1,
-                'teksArab' => 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ',
-                'teksTajwidHtml' => TajwidRuleEngine::toHighlightedHtml('بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ'),
-                'teksLatin' => 'Bismillāhir-raḥmānir-raḥīm(i).',
-                'teksIndonesia' => 'Dengan nama Allah Yang Maha Pengasih, Maha Penyayang.',
+                'teksArab' => '',
+                'teksTajwidHtml' => '',
+                'teksLatin' => '',
+                'teksIndonesia' => 'Surat ini belum tersedia di cache offline.',
                 'audio' => null,
             ],
         ];
@@ -159,6 +168,7 @@ class QuranService
             'tempatTurun' => $model->tempat_turun,
             'audioFull' => $model->audio_full,
             'ayat' => $model->ayat_json ?? [],
+            'tersedia_offline' => true,
             'sumber' => 'database_cache',
         ];
     }
@@ -182,8 +192,23 @@ class QuranService
     private function fallbackSurahDetail(int $nomor): array
     {
         $all = $this->builtInSurahs();
-        $chosen = $all[$nomor] ?? $all[1];
 
+        if (! isset($all[$nomor])) {
+            return [
+                'nomor' => $nomor,
+                'nama' => '',
+                'namaLatin' => "Surat ke-{$nomor}",
+                'arti' => 'Belum Tersimpan Offline',
+                'jumlahAyat' => 0,
+                'tempatTurun' => '-',
+                'audioFull' => null,
+                'ayat' => [],
+                'tersedia_offline' => false,
+                'sumber' => 'offline_unavailable',
+            ];
+        }
+
+        $chosen = $all[$nomor];
         $chosen['ayat'] = array_map(function (array $a) {
             $a['teksTajwidHtml'] = TajwidRuleEngine::toHighlightedHtml($a['teksArab']);
             $a['audio'] = $a['audio'] ?? null;
@@ -192,6 +217,7 @@ class QuranService
         }, $chosen['ayat']);
 
         $chosen['audioFull'] = null;
+        $chosen['tersedia_offline'] = true;
         $chosen['sumber'] = 'offline_fallback';
 
         return $chosen;

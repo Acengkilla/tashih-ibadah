@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -9,6 +10,7 @@ class PracticeSession extends Model
 {
     protected $fillable = [
         'user_id',
+        'guest_token',
         'tipe',
         'judul',
         'surah_nomor',
@@ -24,6 +26,10 @@ class PracticeSession extends Model
         'reviewed_by',
         'reviewed_at',
         'detail',
+    ];
+
+    protected $hidden = [
+        'guest_token',
     ];
 
     protected function casts(): array
@@ -60,6 +66,23 @@ class PracticeSession extends Model
         }
 
         return 'Maqbul (Perlu Latihan)';
+    }
+
+    public function scopeVisibleTo(Builder $query, ?User $user, ?string $guestToken = null): Builder
+    {
+        if ($user !== null) {
+            if ($user->isAdmin()) {
+                return $query;
+            }
+
+            return $query->where('user_id', $user->id);
+        }
+
+        if (is_string($guestToken) && $guestToken !== '') {
+            return $query->whereNull('user_id')->where('guest_token', $guestToken);
+        }
+
+        return $query->whereRaw('1 = 0');
     }
 
     public function user(): BelongsTo

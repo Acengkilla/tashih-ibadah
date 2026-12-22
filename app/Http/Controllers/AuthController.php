@@ -9,6 +9,7 @@ use App\Services\PrayerTimeService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\View\View;
 
@@ -52,11 +53,13 @@ class AuthController extends Controller
 
     public function register(Request $request): RedirectResponse
     {
+        $daftarKota = array_keys(PrayerTimeService::cities());
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'email', 'max:150', 'unique:users,email'],
-            'kota_default' => ['required', 'string', 'max:80'],
-            'password' => ['required', 'confirmed', Password::min(6)],
+            'kota_default' => ['required', 'string', Rule::in($daftarKota)],
+            'password' => ['required', 'confirmed', Password::min(8)->letters()->numbers()],
         ]);
 
         $user = User::create([
@@ -92,11 +95,21 @@ class AuthController extends Controller
 
         $semuaSesi = $user->practiceSessions()->latest()->paginate(12);
 
-        $totalLatihan = $user->practiceSessions()->count();
-        $jumlahSholat = $user->practiceSessions()->where('tipe', 'sholat')->count();
-        $jumlahTajwid = $user->practiceSessions()->where('tipe', 'tajwid')->count();
-        $rataSholat = (int) round((float) $user->practiceSessions()->where('tipe', 'sholat')->avg('skor'));
-        $rataTajwid = (int) round((float) $user->practiceSessions()->where('tipe', 'tajwid')->avg('skor'));
+        $stats = $user->practiceSessions()
+            ->selectRaw("
+                COUNT(*) as total,
+                SUM(CASE WHEN tipe = 'sholat' THEN 1 ELSE 0 END) as sholat_count,
+                SUM(CASE WHEN tipe = 'tajwid' THEN 1 ELSE 0 END) as tajwid_count,
+                AVG(CASE WHEN tipe = 'sholat' THEN skor END) as rata_sholat,
+                AVG(CASE WHEN tipe = 'tajwid' THEN skor END) as rata_tajwid
+            ")
+            ->first();
+
+        $totalLatihan = (int) ($stats->total ?? 0);
+        $jumlahSholat = (int) ($stats->sholat_count ?? 0);
+        $jumlahTajwid = (int) ($stats->tajwid_count ?? 0);
+        $rataSholat = (int) round((float) ($stats->rata_sholat ?? 0));
+        $rataTajwid = (int) round((float) ($stats->rata_tajwid ?? 0));
 
         $pembagi = ($jumlahSholat > 0 ? 1 : 0) + ($jumlahTajwid > 0 ? 1 : 0);
         $nilaiAkhir = $pembagi > 0
@@ -128,10 +141,11 @@ class AuthController extends Controller
     {
         /** @var User $user */
         $user = $request->user();
+        $daftarKota = array_keys(PrayerTimeService::cities());
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],
-            'kota_default' => ['required', 'string', 'max:80'],
+            'kota_default' => ['required', 'string', Rule::in($daftarKota)],
             'target_harian' => ['required', 'integer', 'min:1', 'max:50'],
         ]);
 

@@ -41,7 +41,7 @@
                 <div class="grid-2" style="gap:12px;">
                     <div>
                         <label for="password" style="display:block; font-size:0.83rem; font-weight:600; color:var(--ink-700); margin-bottom:5px;">Kata Sandi</label>
-                        <input type="password" id="password" name="password" class="input" placeholder="Min. 6 karakter" required>
+                        <input type="password" id="password" name="password" class="input" placeholder="Min. 8 karakter (huruf & angka)" minlength="8" required>
                     </div>
                     <div>
                         <label for="password_confirmation" style="display:block; font-size:0.83rem; font-weight:600; color:var(--ink-700); margin-bottom:5px;">Ulangi Sandi</label>

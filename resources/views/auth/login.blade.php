@@ -43,17 +43,19 @@
                 Belum memiliki akun? <a href="{{ route('auth.register') }}" style="color:var(--emerald-800); font-weight:700;">Daftar Gratis</a>
             </div>
 
-            <div style="margin-top:16px; background:var(--bg-ivory); border:1px dashed var(--border-strong); border-radius:var(--radius-sm); padding:12px 14px; font-size:0.8rem; color:var(--ink-700);">
-                <div style="font-weight:700; color:var(--emerald-900); margin-bottom:6px;">Akun Demo (Klik untuk isi otomatis):</div>
-                <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                    <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('email').value='pengguna@tashih.id';document.getElementById('password').value='password123';">
-                        Pengguna Publik
-                    </button>
-                    <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('email').value='cs@tashih.id';document.getElementById('password').value='password123';">
-                        Admin Customer Service
-                    </button>
+            @if(app()->environment(['local', 'testing']))
+                <div style="margin-top:16px; background:var(--bg-ivory); border:1px dashed var(--border-strong); border-radius:var(--radius-sm); padding:12px 14px; font-size:0.8rem; color:var(--ink-700);">
+                    <div style="font-weight:700; color:var(--emerald-900); margin-bottom:6px;">Akun Demo Lokal (Klik untuk isi otomatis):</div>
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('email').value='pengguna@tashih.id';document.getElementById('password').value='password123';">
+                            Pengguna Publik
+                        </button>
+                        <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('email').value='cs@tashih.id';document.getElementById('password').value='password123';">
+                            Admin Customer Service
+                        </button>
+                    </div>
                 </div>
-            </div>
+            @endif
         </div>
     </div>
 @endsection
